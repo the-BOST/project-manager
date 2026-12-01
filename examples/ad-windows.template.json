@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "Windows AD du labo",
+    "description": "Monter un domaine Active Directory, joindre un poste et permettre aux utilisateurs de se connecter puis de s'inscrire sur le site interne."
+  },
+  "phases": ["1. Infrastructure", "2. Annuaire", "3. Postes", "4. Site interne"],
+  "tasks": [
+    {
+      "id": "A1", "phase": "1. Infrastructure", "title": "Créer la VM du contrôleur de domaine",
+      "detail": "Windows Server 2022, 4 Go RAM, IP fixe 10.0.0.10",
+      "deps": [], "done": false,
+      "desc": [
+        "But : disposer d'un serveur Windows avec une IP fixe pour héberger l'AD.",
+        "Créer la VM (2 vCPU, 4 Go RAM, 60 Go), installer Windows Server 2022 Standard (Expérience de bureau).",
+        "Renommer la machine en **DC01** et fixer l'IP en PowerShell :",
+        "$ Rename-Computer -NewName DC01 -Restart",
+        "$ New-NetIPAddress -InterfaceAlias Ethernet -IPAddress 10.0.0.10 -PrefixLength 24 -DefaultGateway 10.0.0.1",
+        "Vérification : `ipconfig` doit afficher 10.0.0.10. Mot de passe administrateur : voir le gestionnaire de mots de passe."
+      ]
+    },
+    {
+      "id": "A2", "phase": "1. Infrastructure", "title": "Préparer le plan de nommage",
+      "detail": "Nom du domaine, OU, convention des comptes",
+      "deps": [], "done": false,
+      "desc": [
+        "Choisir le nom DNS du domaine (ex. `labo.local`) et le nom NetBIOS (`LABO`).",
+        "Définir les OU : Utilisateurs, Postes, Groupes ; et la convention des identifiants (`prenom.nom`).",
+        "Piège : ne pas utiliser un domaine public que l'on ne possède pas."
+      ]
+    },
+    {
+      "id": "B1", "phase": "2. Annuaire", "title": "Installer AD DS et promouvoir DC01",
+      "detail": "Nouvelle forêt labo.local",
+      "deps": ["A1", "A2"], "done": false,
+      "desc": [
+        "$ Install-WindowsFeature AD-Domain-Services -IncludeManagementTools",
+        "$ Install-ADDSForest -DomainName labo.local -DomainNetbiosName LABO -InstallDns",
+        "Le serveur redémarre. Mot de passe DSRM : voir le gestionnaire de mots de passe.",
+        "Vérification : `Get-ADDomain` doit répondre avec DNSRoot = labo.local."
+      ]
+    },
+    {
+      "id": "B2", "phase": "2. Annuaire", "title": "Configurer le DNS",
+      "detail": "Redirecteurs + zone inverse",
+      "deps": ["B1"], "done": false,
+      "desc": [
+        "$ Add-DnsServerForwarder -IPAddress 1.1.1.1",
+        "$ Add-DnsServerPrimaryZone -NetworkId 10.0.0.0/24 -ReplicationScope Forest",
+        "Vérification : `nslookup dc01.labo.local` doit répondre 10.0.0.10."
+      ]
+    },
+    {
+      "id": "B3", "phase": "2. Annuaire", "title": "Créer les OU, groupes et comptes",
+      "detail": "Selon le plan de nommage",
+      "deps": ["B1"], "done": false,
+      "desc": [
+        "$ New-ADOrganizationalUnit -Name Utilisateurs -Path 'DC=labo,DC=local'",
+        "$ New-ADUser -Name 'Alice Martin' -SamAccountName alice.martin -Path 'OU=Utilisateurs,DC=labo,DC=local' -Enabled $true -AccountPassword (Read-Host -AsSecureString)",
+        "Mots de passe initiaux : voir le gestionnaire de mots de passe ; forcer le changement à la première connexion."
+      ]
+    },
+    {
+      "id": "B4", "phase": "2. Annuaire", "title": "GPO de base",
+      "detail": "Politique de mot de passe, verrouillage d'écran",
+      "deps": ["B3"], "done": false,
+      "desc": [
+        "Console « Gestion des stratégies de groupe » : créer une GPO liée à l'OU Utilisateurs.",
+        "Verrouillage d'écran après 10 min ; politique de mot de passe dans la Default Domain Policy (12 caractères min.).",
+        "$ gpupdate /force",
+        "Vérification sur un poste : `gpresult /r` doit lister la GPO."
+      ]
+    },
+    {
+      "id": "C1", "phase": "3. Postes", "title": "Préparer le poste client Windows",
+      "detail": "Windows 11 Pro, DNS = 10.0.0.10",
+      "deps": [], "done": false,
+      "desc": [
+        "Installer Windows 11 **Pro** (l'édition Famille ne peut pas joindre un domaine).",
+        "Régler le DNS de la carte réseau sur 10.0.0.10 une fois le DC en place."
+      ]
+    },
+    {
+      "id": "C2", "phase": "3. Postes", "title": "Joindre le poste au domaine",
+      "detail": "Add-Computer, puis redémarrage",
+      "deps": ["C1", "B2"], "done": false,
+      "desc": [
+        "$ Add-Computer -DomainName labo.local -Restart",
+        "Piège connu : si le DNS du poste n'est pas le DC, la jonction échoue (« domaine introuvable »)."
+      ]
+    },
+    {
+      "id": "C3", "phase": "3. Postes", "title": "Première connexion d'un utilisateur du domaine",
+      "detail": "LABO\\alice.martin",
+      "deps": ["C2", "B3", "B4"], "done": false,
+      "desc": [
+        "Se connecter avec `LABO\\alice.martin`, changer le mot de passe demandé.",
+        "$ whoami /fqdn",
+        "Vérification : la commande doit afficher CN=Alice Martin,OU=Utilisateurs,DC=labo,DC=local."
+      ]
+    },
+    {
+      "id": "D1", "phase": "4. Site interne", "title": "Brancher le site interne sur LDAP",
+      "detail": "Compte de service en lecture seule",
+      "deps": ["B3"], "done": false,
+      "desc": [
+        "Créer un compte de service `svc-site` (lecture seule) ; secret : voir le gestionnaire de mots de passe.",
+        "Configurer le site : serveur `ldap://dc01.labo.local`, base `OU=Utilisateurs,DC=labo,DC=local`.",
+        "$ ldapsearch -H ldap://10.0.0.10 -D svc-site@labo.local -W -b 'DC=labo,DC=local' '(sAMAccountName=alice.martin)'"
+      ]
+    },
+    {
+      "id": "D2", "phase": "4. Site interne", "title": "Inscription d'un utilisateur sur le site",
+      "detail": "Connexion avec le compte du domaine puis création du profil",
+      "deps": ["D1", "C3"], "done": false,
+      "desc": [
+        "Depuis le poste joint au domaine, ouvrir le site interne et se connecter avec le compte AD.",
+        "Compléter le profil. Vérification : l'utilisateur apparaît dans la liste des inscrits du site."
+      ]
+    }
+  ]
+}

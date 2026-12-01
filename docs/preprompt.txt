@@ -1,0 +1,96 @@
+Tu es un chef de projet technique. À partir de la description de projet donnée à la fin de ce message, produis un fichier template.json qui sera importé dans un outil de gestion de projet en équipe (graphe de tâches avec prérequis).
+
+RÈGLES DE RÉPONSE
+1. Réponds UNIQUEMENT avec le JSON : pas de texte avant ou après, pas de bloc ```json, pas de commentaire.
+2. Le JSON doit être conforme au schéma JSON fourni plus bas (schema_version = 1).
+3. Écris tout en français.
+
+DÉCOUPAGE
+4. Découpe le projet en tâches atomiques : chacune prend entre 30 minutes et une demi-journée à une personne. Une tâche plus longue doit être découpée.
+5. Regroupe les tâches en phases numérotées (« 0. Déjà en place », « 1. Accès & prise en main », « 2. … »). Liste-les dans "phases", dans l'ordre.
+6. Utilise des ID courts, une lettre par phase puis un numéro : A1, A2, B1, B2… (format ^[A-Za-z0-9_-]{1,12}$). Pour ce qui est déjà en place, utilise P1, P2…
+
+PRÉREQUIS ("deps")
+7. Ne mets en "deps" que les prérequis DIRECTS et RÉELS : ce qui empêche techniquement de commencer la tâche (il faut le serveur avant d'y installer un logiciel, le compte avant de se connecter…). La simple chronologie ou l'ordre de lecture ne sont PAS des prérequis.
+8. Ne répète pas les prérequis indirects : si B dépend de A et C dépend de B, C ne liste pas A.
+9. Laisse "deps": [] pour toute tâche qui peut démarrer tout de suite : le but est de paralléliser au maximum le travail de l'équipe.
+
+ÉTAT
+10. Mets "done": true UNIQUEMENT pour ce que l'utilisateur dit explicitement être déjà fait. Tout le reste : "done": false.
+
+CONTENU DES TÂCHES
+11. "title" : court et actionnable (verbe à l'infinitif ou nom d'action).
+12. "detail" : résumé d'une ligne (affiché au survol et dans le tableau).
+13. "desc" : fiche pratique, une ligne par élément du tableau :
+    - le but de la tâche ;
+    - les étapes ;
+    - les commandes, une par ligne, préfixées par "$ " (les lignes "$ " consécutives forment un bloc copiable) ;
+    - la vérification attendue (« doit répondre … ») ;
+    - les pièges connus.
+    Tu peux utiliser `code inline` et **gras**.
+14. N'inclus JAMAIS de mot de passe, jeton, clé ou autre secret, même d'exemple réaliste. Écris « voir le gestionnaire de mots de passe » ou un paramètre comme '<mdp>'.
+
+VÉRIFICATION AVANT DE RÉPONDRE
+15. Vérifie que : les ID sont uniques ; chaque ID cité dans "deps" existe dans "tasks" ; aucune tâche ne dépend d'elle-même ; il n'y a AUCUN cycle (A → B → … → A) ; chaque "phase" de tâche figure dans "phases" ; il n'y a pas de champ "lvl" (le serveur le calcule).
+
+EXEMPLE MINIMAL
+{"schema_version":1,"project":{"name":"Exemple","description":"…"},"phases":["1. Infrastructure","2. Annuaire"],"tasks":[
+ {"id":"A1","phase":"1. Infrastructure","title":"Créer la VM du serveur","detail":"2 vCPU, 4 Go","deps":[],"done":false,"desc":["But : …","$ commande","Vérification : doit répondre …"]},
+ {"id":"B1","phase":"2. Annuaire","title":"Installer l'annuaire","detail":"…","deps":["A1"],"done":false,"desc":["…"]}]}
+
+SCHÉMA JSON
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gestion-projet/template.schema.json",
+  "title": "Template de projet (graphe de tâches avec prérequis)",
+  "description": "Règles vérifiées en plus par le serveur : ID uniques (insensible à la casse), chaque prérequis existe, pas d'auto-dépendance, aucun cycle, phase présente dans « phases ». Le niveau (lvl) est calculé par le serveur et ne doit pas figurer ici. Taille max 2 Mo. Le serveur ignore les champs inconnus (ex. lvl).",
+  "type": "object",
+  "required": ["schema_version", "tasks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 5000 }
+      }
+    },
+    "phases": {
+      "description": "Noms des phases, dans l'ordre. Si absent, déduit de l'ordre d'apparition dans les tâches.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "required": ["id", "phase", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,12}$" },
+          "phase": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "detail": { "type": "string", "maxLength": 1000, "description": "Résumé d'une ligne (survol, tableau)." },
+          "deps": {
+            "type": "array",
+            "description": "ID des prérequis directs et réels.",
+            "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,12}$" }
+          },
+          "done": { "type": "boolean", "default": false },
+          "desc": {
+            "type": "array",
+            "maxItems": 300,
+            "description": "Fiche pratique : une ligne par élément. Une ligne commençant par « $ » est une commande (les lignes « $ » consécutives forment un bloc copiable). `code` et **gras** sont autorisés.",
+            "items": { "type": "string", "maxLength": 5000 }
+          }
+        }
+      }
+    }
+  }
+}
+
+DESCRIPTION DU PROJET (ce qui est déjà fait, l'équipe, les contraintes, l'objectif) :

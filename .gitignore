@@ -1,0 +1,11 @@
+data/*
+!data/.gitkeep
+dist/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+.env
+.idea/
+.vscode/
+.DS_Store

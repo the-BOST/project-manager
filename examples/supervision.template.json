@@ -1,0 +1,786 @@
+{
+    "schema_version": 1,
+    "project": {
+        "name": "Projet supervision multi-sites",
+        "description": "Supervision multi-sites Centreon + Wazuh + IA locale (labo Incus)."
+    },
+    "phases": [
+        "0. Déjà en place",
+        "1. Accès & prise en main",
+        "2. Demandes à l'admin",
+        "3. Supervision multi-sites",
+        "4. Sécurisation",
+        "5. Comptes & droits",
+        "6. Sondes",
+        "7. Seuils dynamiques (ML)",
+        "8. Wazuh (SIEM)",
+        "9. IA (gemma3:4b local)",
+        "10. Notifications & dashboards",
+        "11. Attaques simulées",
+        "12. Livrables & oral"
+    ],
+    "tasks": [
+        {
+            "id": "P1",
+            "phase": "0. Déjà en place",
+            "title": "Labo Incus + réseaux + Tailscale labo",
+            "detail": "Siège 10.10.0.0/24, Paris 10.20.0.0/24, Lyon 10.30.0.0/24, routeur, IA",
+            "deps": [],
+            "done": true,
+            "desc": [
+                "Fait par l'admin le 2026-11-23. Rien à faire, sauf le connaître pour l'oral.",
+                "Siège / SOC 10.10.0.0/24 : passerelle 10.10.0.2 (ne pas toucher), centreon 10.10.0.10, ia 10.10.0.20.",
+                "Paris 10.20.0.0/24 : poller-paris 10.20.0.10, client-paris 10.20.0.11.",
+                "Lyon 10.30.0.0/24 : poller-lyon 10.30.0.10, client-lyon 10.30.0.11.",
+                "Routeur : 10.10.0.254 / 10.20.0.254 / 10.30.0.254 (NAT, DNS *.labo.internal, nftables).",
+                "Ce sont des conteneurs système Incus non privilégiés (pas des VM), tous en Debian 13."
+            ]
+        },
+        {
+            "id": "P2",
+            "phase": "0. Déjà en place",
+            "title": "Centreon central 26.10 + MariaDB",
+            "detail": "centreon 10.10.0.10",
+            "deps": [],
+            "done": true,
+            "desc": [
+                "Interface web : http://10.10.0.10/centreon, compte `admin`. Mot de passe : voir `avec-mdp.md` (ne pas le recopier ici ni dans Git).",
+                "MariaDB est locale au central. Ne jamais lancer la CLI `centreon` en root :",
+                "$ sudo -u centreon centreon -u admin -p '<mdp>' -a APPLYCFG -v 1"
+            ]
+        },
+        {
+            "id": "P3",
+            "phase": "0. Déjà en place",
+            "title": "Pollers Paris et Lyon rattachés",
+            "detail": "Gorgone 5556 + Broker 5669 vérifiés",
+            "deps": [],
+            "done": true,
+            "desc": [
+                "poller-paris (10.20.0.10) et poller-lyon (10.30.0.10) sont rattachés au central.",
+                "Flux : central → pollers en Gorgone 5556/tcp, pollers → central en Broker 5669/tcp.",
+                "Après rattachement, un reload ne suffit pas : il faut `systemctl restart centengine`."
+            ]
+        },
+        {
+            "id": "P4",
+            "phase": "0. Déjà en place",
+            "title": "Connecteur Linux SNMP + hôtes client-paris / client-lyon",
+            "detail": "Ping, Cpu (cpu-detailed), Memory, Swap, Load",
+            "deps": [],
+            "done": true,
+            "desc": [
+                "Hôtes client-paris (via poller-paris) et client-lyon (via poller-lyon), modèle OS-Linux-SNMP-custom.",
+                "Services : Ping, Cpu (OS-Linux-Cpu-Detailed-SNMP-custom), Memory, Swap (--no-swap=ok), Load.",
+                "SNMP actuel : v2c, communauté `labo`, lecture seule.",
+                "Activité simulée toutes les 5 min (horaires de bureau, pic à 95 % une fois sur 20) :",
+                "$ systemctl status activite-labo.timer   # script : /usr/local/bin/activite-labo.sh"
+            ]
+        },
+        {
+            "id": "A1",
+            "phase": "1. Accès & prise en main",
+            "title": "Rejoindre Tailscale labo + SSH etudiant",
+            "detail": "Linux : sudo tailscale up --accept-routes ; test ping 10.10.0.254",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "1. Accepter le lien d'invitation Tailscale (compte perso GitHub/Google/Microsoft), attendre l'approbation.",
+                "2. Dans Tailscale, ajouter le compte (Add account) et basculer sur le réseau **labo**. Un seul réseau actif à la fois : aujourd'hui ton PC est sur ton tailnet perso.",
+                "3. Sous Linux :",
+                "$ sudo tailscale up --accept-routes",
+                "$ ping 10.10.0.254        # doit répondre (routeur)",
+                "$ ssh etudiant@10.10.0.10 # central ; sudo -i pour passer root",
+                "Compte SSH : `etudiant` (sudo sans mot de passe) sur routeur, centreon, pollers et clients. Mot de passe : voir `avec-mdp.md` (ne pas le recopier ici ni dans Git).",
+                "Confort : VS Code + Remote-SSH ; rebond interne avec `ssh etudiant@client-lyon.labo.internal`."
+            ]
+        },
+        {
+            "id": "A2",
+            "phase": "1. Accès & prise en main",
+            "title": "Prise en main Centreon",
+            "detail": "Resources Status, graphes, lancer une sonde à la main sur un poller (guide camarades §6.A)",
+            "deps": [
+                "A1",
+                "P4"
+            ],
+            "done": false,
+            "desc": [
+                "Navigateur : http://10.10.0.10/centreon (admin).",
+                "Monitoring → Resources Status : repérer les 2 clients et leurs services. Monitoring → Performances → Graphs : CPU de client-paris.",
+                "Lancer une sonde à la main depuis un poller pour comprendre la sortie et le code retour :",
+                "$ ssh etudiant@10.20.0.10",
+                "$ sudo -u centreon-engine /usr/lib/centreon/plugins/centreon_linux_snmp.pl --plugin=os::linux::snmp::plugin --mode=memory --hostname=10.20.0.11 --snmp-community=labo --snmp-version=2c; echo $?",
+                "Règle d'or : toute modif n'est appliquée qu'après Configuration → Pollers → Export configuration (Generate, Debug, Move, Restart)."
+            ]
+        },
+        {
+            "id": "A3",
+            "phase": "1. Accès & prise en main",
+            "title": "Dépôt Git du groupe (sans secrets)",
+            "detail": "Sondes, scripts ML, page IA ; .gitignore pour secrets/.env",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "Créer un dépôt (GitHub/GitLab privé) partagé par le groupe.",
+                "Arborescence proposée : sondes/, ml/, page-ia/, docs/ (rapport, captures).",
+                "`.gitignore` : `.env`, `secrets/`, `*.key`, `avec-mdp.md`. Aucun mot de passe en clair dans le code : variables d'environnement."
+            ]
+        },
+        {
+            "id": "R1",
+            "phase": "2. Demandes à l'admin",
+            "title": "Demander un conteneur wazuh",
+            "detail": "Quota 14 Go, ≈ 8,75 Go déjà pris, Wazuh ≈ 6 Go : faire valider la RAM (ou baisser le heap de l'indexer)",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "Message à l'admin du labo : demander un conteneur `wazuh` (Debian 13) au siège 10.10.0.0/24, joignable depuis Paris et Lyon (ports 1514/1515 tcp).",
+                "RAM : quota du projet 14 Go, ≈ 8,75 Go déjà alloués (central 4 Go, pollers 2 × 1,5 Go, clients 2 × 512 Mo, routeur/passerelle/ia 3 × 256 Mo). Wazuh single-node ≈ 6 Go : proposer 4–5 Go avec un heap indexer réduit (-Xms1g -Xmx1g).",
+                "L'indexer exige `vm.max_map_count=262144` sur l'hôte : seul l'admin peut le régler.",
+                "Proposer une IP fixe, par ex. 10.10.0.30."
+            ]
+        },
+        {
+            "id": "R2",
+            "phase": "2. Demandes à l'admin",
+            "title": "Demander un conteneur Kali attaquant",
+            "detail": "Relié aux sites à attaquer, aucune sortie offensive vers Internet",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "Demander un conteneur `attaquant` (image Kali ou Debian + outils), par ex. 10.10.0.66 au siège : le routeur le relie à Paris et Lyon.",
+                "Préciser : besoin de NET_RAW (hping3, nmap -sS) et aucune sortie offensive vers Internet (règle du labo).",
+                "RAM : 512 Mo suffisent."
+            ]
+        },
+        {
+            "id": "R3",
+            "phase": "2. Demandes à l'admin",
+            "title": "Demander un 3e client Debian",
+            "detail": "Pour atteindre 3 clients minimum (ex. client-lyon2 ou client-siege), avec SNMP + activité simulée",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "Demander un 3e client Debian 13, configuré comme les autres (cloud-init : compte etudiant, snmpd communauté `labo`, activité simulée).",
+                "Proposition : `client-lyon2` 10.30.0.12 (supervisé par poller-lyon) ou `client-siege` 10.10.0.11 (supervisé par le central). RAM 512 Mo.",
+                "Le guide du cours exige 3 clients minimum."
+            ]
+        },
+        {
+            "id": "B1",
+            "phase": "3. Supervision multi-sites",
+            "title": "Superviser l'infra : routeur, pollers, central",
+            "detail": "Modèle OS-Linux-SNMP-custom, Cpu en Detailed, Swap --no-swap=ok, export",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "Configuration → Hosts → Hosts → Add, pour chaque machine (community `labo`, version 2c, « Create Services linked to the Template too : Yes ») :",
+                "routeur 10.10.0.254 → Central · centreon 10.10.0.10 → Central · poller-paris 10.20.0.10 → poller-paris · poller-lyon 10.30.0.10 → poller-lyon. Modèle OS-Linux-SNMP-custom.",
+                "Test SNMP avant de déclarer :",
+                "$ snmpget -v2c -c labo 10.10.0.254 1.3.6.1.2.1.1.5.0   # doit répondre \"routeur\"",
+                "Puis Configuration → Services → Services by host : Cpu → modèle OS-Linux-Cpu-Detailed-SNMP-custom ; Swap → macro EXTRAOPTIONS `--no-swap=ok`. Exporter."
+            ]
+        },
+        {
+            "id": "B2",
+            "phase": "3. Supervision multi-sites",
+            "title": "Analyser le problème du Load (valeur de l'hôte)",
+            "detail": "Comparer /proc/loadavg sur 2 postes ; désactiver ou remplacer par la sonde cgroup (D2)",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "Constater que le Load SNMP est celui de l'hôte entier :",
+                "$ ssh etudiant@10.20.0.11 cat /proc/loadavg; ssh etudiant@10.30.0.11 cat /proc/loadavg   # identiques",
+                "Décider et justifier : désactiver le service Load, ou le remplacer par la sonde cgroup (D2). Bon point « esprit critique » pour l'oral.",
+                "Même cause pour le Cpu : hrProcessorLoad vide en conteneur, d'où le mode cpu-detailed."
+            ]
+        },
+        {
+            "id": "B3",
+            "phase": "3. Supervision multi-sites",
+            "title": "Déclarer le 3e client dans Centreon",
+            "detail": "Rattaché au poller de son site, mêmes services que les autres clients",
+            "deps": [
+                "A2",
+                "R3"
+            ],
+            "done": false,
+            "desc": [
+                "Quand l'admin a créé le 3e client (R3) : Configuration → Hosts → Add, avec son IP, le poller de son site (poller-lyon si 10.30.0.x, Central si 10.10.0.x), modèle OS-Linux-SNMP-custom.",
+                "Même réglages que les autres : Cpu Detailed, Swap --no-swap=ok. Exporter puis vérifier dans Resources Status.",
+                "$ snmpwalk -v2c -c labo <IP-3e-client> 1.3.6.1.2.1.1   # test depuis le poller"
+            ]
+        },
+        {
+            "id": "B4",
+            "phase": "3. Supervision multi-sites",
+            "title": "Host groups par site + vue multi-sites",
+            "detail": "Site-Paris, Site-Lyon, Siege-SOC ; un widget par site",
+            "deps": [
+                "B1",
+                "B3"
+            ],
+            "done": false,
+            "desc": [
+                "Configuration → Hosts → Host Groups → Add : `Site-Paris`, `Site-Lyon`, `Siege-SOC`, et y ranger chaque hôte.",
+                "Home → Dashboards : une vue avec un widget par site (état des hôtes/services). C'est l'écran « multi-sites » de l'oral.",
+                "Ces host groups servent ensuite aux ACL (C2)."
+            ]
+        },
+        {
+            "id": "S1",
+            "phase": "4. Sécurisation",
+            "title": "SNMPv3 authPriv (SHA + AES) partout",
+            "detail": "Un utilisateur par usage sur clients + infra, puis basculer les macros SNMP des hôtes Centreon",
+            "deps": [
+                "B1",
+                "B3"
+            ],
+            "done": false,
+            "desc": [
+                "Sur chaque machine supervisée (clients + infra), créer un utilisateur SNMPv3 authPriv (SHA + AES) :",
+                "$ sudo systemctl stop snmpd",
+                "$ sudo net-snmp-create-v3-user -ro -a SHA -A '<authpass>' -x AES -X '<privpass>' centreon",
+                "$ sudo systemctl start snmpd",
+                "Test depuis le poller du site :",
+                "$ snmpget -v3 -l authPriv -u centreon -a SHA -A '<authpass>' -x AES -X '<privpass>' 10.20.0.11 1.3.6.1.2.1.1.5.0",
+                "Dans Centreon, macros d'hôte : SNMPVERSION=3 et SNMPEXTRAOPTIONS `--snmp-username=centreon --authprotocol=SHA --authpassphrase=… --privprotocol=AES --privpassphrase=…`. Exporter, puis retirer la communauté `labo` (v2c).",
+                "Secrets dans `.env`, pas dans Git."
+            ]
+        },
+        {
+            "id": "S2",
+            "phase": "4. Sécurisation",
+            "title": "HTTPS sur Centreon (CA locale)",
+            "detail": "Apache du central ; le labo est en HTTP aujourd'hui",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "Sur le central (10.10.0.10) : créer une CA locale, signer un certificat pour `centreon.labo.internal`, activer SSL dans Apache.",
+                "$ sudo apt install -y openssl && sudo a2enmod ssl",
+                "$ openssl req -x509 -newkey rsa:4096 -nodes -days 365 -keyout ca.key -out ca.crt -subj '/CN=CA labo'",
+                "Puis un certificat serveur signé par ca.crt, déclaré dans le vhost Centreon (port 443), et redirection 80 → 443.",
+                "Importer ca.crt dans les navigateurs du groupe. Penser à mettre à jour l'URL de l'API (https) dans les scripts E1 / F2."
+            ]
+        },
+        {
+            "id": "S3",
+            "phase": "4. Sécurisation",
+            "title": "Durcissement + secrets hors Git",
+            "detail": "Comptes perso au lieu de admin/etudiant partagés, secrets en .env, rien dans Git",
+            "deps": [
+                "A3",
+                "C1"
+            ],
+            "done": false,
+            "desc": [
+                "Chaque membre utilise son compte Centreon perso (C1) ; `admin` réservé à l'administration.",
+                "SSH : ajouter sa clé publique dans ~etudiant/.ssh/authorized_keys des machines utilisées.",
+                "Vérifier qu'aucun secret n'est dans le dépôt :",
+                "$ git grep -nIiE 'password|passwd|mdp|token' -- ':!*.md'"
+            ]
+        },
+        {
+            "id": "C1",
+            "phase": "5. Comptes & droits",
+            "title": "Un compte Centreon par membre",
+            "detail": "Politique : 12 car., maj., min., chiffre, spécial",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "Administration → Users → Contacts / Users → Add : un compte par membre.",
+                "Politique de mot de passe : 12 caractères min., majuscule, minuscule, chiffre, caractère spécial.",
+                "Cocher l'accès à l'interface web ; ne pas donner le rôle administrateur à tout le monde (sert la démo ACL)."
+            ]
+        },
+        {
+            "id": "C2",
+            "phase": "5. Comptes & droits",
+            "title": "ACL : admin / opérateur par site / lecture seule",
+            "detail": "Resources Access par host group, Menus Access, Access Groups, Reload ACL, tester chaque compte",
+            "deps": [
+                "C1",
+                "B4"
+            ],
+            "done": false,
+            "desc": [
+                "Administration → ACL :",
+                "Resources Access : `Acces-Paris` (host group Site-Paris), `Acces-Lyon` (Site-Lyon), `Acces-Tout`.",
+                "Menus Access : `Operateur` (Monitoring seulement), `Admin` (tout), `Lecture` (Home / Dashboards).",
+                "Access Groups : relier utilisateurs + ressources + menus (ex. technicien Lyon = Acces-Lyon + Operateur, peut acquitter).",
+                "Administration → ACL → Reload ACL, puis se connecter avec chaque compte pour vérifier (capture pour le rapport)."
+            ]
+        },
+        {
+            "id": "D1",
+            "phase": "6. Sondes",
+            "title": "Déployer la sonde exemple check_labo_processus",
+            "detail": "Sur les 2 pollers + commande + service (guide camarades §D1-D3) : apprendre la chaîne complète",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "La sonde exemple est déjà dans /opt/labo-exemples/ (central + pollers). La déployer sur chaque poller :",
+                "$ ssh etudiant@10.20.0.10   # puis la même chose sur 10.30.0.10",
+                "$ sudo install -m 755 /opt/labo-exemples/check_labo_processus.sh /usr/lib/centreon/plugins/",
+                "$ sudo -u centreon-engine /usr/lib/centreon/plugins/check_labo_processus.sh -H 10.20.0.11",
+                "Configuration → Commands → Checks → Add : nom `check-labo-processus`, ligne :",
+                "$ $CENTREONPLUGINS$/check_labo_processus.sh -H $HOSTADDRESS$ -C $_HOSTSNMPCOMMUNITY$ -w $_SERVICEWARNING$ -c $_SERVICECRITICAL$",
+                "Describe arguments/macros → WARNING, CRITICAL. Service `Processus` sur client-paris (WARNING=150, CRITICAL=250). Exporter.",
+                "Format d'une sonde : une ligne `ETAT - message | metrique=valeur;warn;crit;min;max` + code retour 0/1/2/3."
+            ]
+        },
+        {
+            "id": "D2",
+            "phase": "6. Sondes",
+            "title": "Sonde maison Python : CPU/RAM du conteneur (cgroup v2)",
+            "detail": "cpu.stat, memory.current/max via SNMP extend ; remplace le Load faussé",
+            "deps": [
+                "D1",
+                "B2"
+            ],
+            "done": false,
+            "desc": [
+                "But : mesurer le CPU/RAM du conteneur (le SNMP standard lit l'hôte). Sur chaque client, un script Python lit cgroup v2 :",
+                "/sys/fs/cgroup/cpu.stat (usage_usec), /sys/fs/cgroup/memory.current et memory.max.",
+                "L'exposer par SNMP extend, dans /etc/snmp/snmpd.conf du client :",
+                "$ extend cgroup /usr/local/bin/cgroup_stats.py",
+                "$ sudo systemctl restart snmpd",
+                "Sur le poller, la sonde Centreon (Python) lit la sortie et calcule le % CPU entre deux passages :",
+                "$ snmpwalk -v2c -c labo 10.20.0.11 1.3.6.1.4.1.8072.1.3.2.3.1.1   # nsExtendOutput1Line",
+                "La déployer dans /usr/lib/centreon/plugins/ des 2 pollers, créer la commande + le service, remplacer le Load (B2)."
+            ]
+        },
+        {
+            "id": "D3",
+            "phase": "6. Sondes",
+            "title": "Sonde sécurité : échecs SSH / ports en écoute",
+            "detail": "Lit journald ou auth.log sur les clients (extend SNMP) ; sert à la démo d'attaque",
+            "deps": [
+                "D1"
+            ],
+            "done": false,
+            "desc": [
+                "Sonde sécurité sur les clients, exposée en SNMP extend (même méthode que D2) :",
+                "échecs SSH des 5 dernières minutes, par ex. :",
+                "$ journalctl -u ssh --since '-5min' | grep -c 'Failed password'",
+                "ou nouveaux ports en écoute (`ss -ltnH`) comparés à une liste de référence.",
+                "Sortie type : `CRITICAL - 47 échecs SSH en 5 min | ssh_fail=47;10;30;0;`",
+                "Wazuh couvre aussi les échecs SSH : à dire à l'oral (Centreon = l'effet, Wazuh = la cause)."
+            ]
+        },
+        {
+            "id": "E1",
+            "phase": "7. Seuils dynamiques (ML)",
+            "title": "Récupérer l'historique via l'API Centreon",
+            "detail": "Token /api/latest/login, metrics/performance ; ≥ 1 jour d'historique",
+            "deps": [
+                "A2"
+            ],
+            "done": false,
+            "desc": [
+                "API Centreon v2, depuis le central ou ton PC (via Tailscale) :",
+                "$ curl -s -X POST http://10.10.0.10/centreon/api/latest/login -H 'Content-Type: application/json' -d '{\"security\":{\"credentials\":{\"login\":\"admin\",\"password\":\"<mdp>\"}}}'",
+                "$ curl -s http://10.10.0.10/centreon/api/latest/monitoring/services -H 'X-AUTH-TOKEN: <jeton>'",
+                "$ curl -s 'http://10.10.0.10/centreon/api/latest/monitoring/hosts/<id_hote>/services/<id_service>/metrics/performance?start=2026-11-24T00:00:00%2B01:00&end=2026-11-25T00:00:00%2B01:00' -H 'X-AUTH-TOKEN: <jeton>'",
+                "Réponse : `times` + `metrics` (pour le Cpu : user, system, idle…). Il faut au moins 1 jour d'historique (collecte depuis le 23/11).",
+                "Mot de passe : voir `avec-mdp.md` (ne pas le recopier ici ni dans Git)."
+            ]
+        },
+        {
+            "id": "E2",
+            "phase": "7. Seuils dynamiques (ML)",
+            "title": "Modèle : μ ± kσ par heure (ou médiane/MAD)",
+            "detail": "Partir de seuils_dynamiques.py, justifier le choix du modèle",
+            "deps": [
+                "E1"
+            ],
+            "done": false,
+            "desc": [
+                "Point de départ : /opt/labo-exemples/seuils_dynamiques.py sur le central (μ et σ de l'idle CPU par heure, seuil = μ − 2σ / − 3σ).",
+                "$ ssh etudiant@10.10.0.10",
+                "$ sudo -u centreon env CENTREON_MDP='<mdp admin>' python3 /opt/labo-exemples/seuils_dynamiques.py --hote client-paris --service Cpu --dry-run",
+                "Choisir et justifier le modèle : μ ± kσ par heure, médiane + MAD (robuste aux pics), régression, IsolationForest… Bibliothèques : pandas, numpy.",
+                "Limites à citer : peu d'historique, poisoning par un attaquant lent, faux positifs au démarrage."
+            ]
+        },
+        {
+            "id": "E3",
+            "phase": "7. Seuils dynamiques (ML)",
+            "title": "Sonde ML + recalcul automatique (cron)",
+            "detail": "Seuils dans les perfdata, macros mises à jour + export",
+            "deps": [
+                "E2",
+                "D1"
+            ],
+            "done": false,
+            "desc": [
+                "Appliquer les seuils calculés (macros WARNINGIDLE / CRITICALIDLE du service via la CLI Centreon) puis exporter, sans --dry-run.",
+                "Automatiser sur le central (crontab de l'utilisateur centreon) :",
+                "$ sudo -u centreon crontab -e   # 0 * * * * CENTREON_MDP=... python3 /opt/ml/seuils.py --hote client-paris --service Cpu",
+                "Mettre les seuils dans les perfdata pour qu'ils apparaissent sur le graphe."
+            ]
+        },
+        {
+            "id": "E4",
+            "phase": "7. Seuils dynamiques (ML)",
+            "title": "Mesurer : fausses alertes seuil fixe vs dynamique",
+            "detail": "Les pics à 95 % sont-ils détectés ? Chiffres pour le rapport",
+            "deps": [
+                "E3"
+            ],
+            "done": false,
+            "desc": [
+                "Sur une période donnée, compter les alertes : seuil fixe (ex. CPU > 80 %) vs seuil dynamique.",
+                "Vérifier que les pics à 95 % de l'activité simulée sont détectés, et combien d'alertes la nuit/le jour sont des faux positifs.",
+                "Un pic à la demande pour tester :",
+                "$ ssh etudiant@10.20.0.11 sudo stress-ng --cpu 1 --cpu-load 95 --timeout 300s",
+                "Résultats chiffrés + graphe pour le rapport (compétence ML, 5 %)."
+            ]
+        },
+        {
+            "id": "W1",
+            "phase": "8. Wazuh (SIEM)",
+            "title": "Installer Wazuh single-node",
+            "detail": "Certificats TLS, mots de passe par défaut changés, vm.max_map_count côté hôte (admin)",
+            "deps": [
+                "R1"
+            ],
+            "done": false,
+            "desc": [
+                "Sur le conteneur wazuh fourni par l'admin (R1) : installation all-in-one ou single-node (manager + indexer + dashboard).",
+                "$ curl -sO https://packages.wazuh.com/4.x/wazuh-install.sh && sudo bash wazuh-install.sh -a",
+                "Vérifier la version stable du moment et la RAM réelle. Le script génère les certificats TLS et affiche le mot de passe admin : le changer et le ranger hors Git.",
+                "Dashboard : https://<IP-wazuh> (443 sur ce conteneur, pas de conflit avec Centreon puisque machines différentes)."
+            ]
+        },
+        {
+            "id": "W2",
+            "phase": "8. Wazuh (SIEM)",
+            "title": "Agents Wazuh sur les 3 clients",
+            "detail": "Inscription par mot de passe (1515), événements 1514",
+            "deps": [
+                "W1",
+                "R3"
+            ],
+            "done": false,
+            "desc": [
+                "Sur chaque client (client-paris 10.20.0.11, client-lyon 10.30.0.11, 3e client) : installer l'agent depuis le dépôt Wazuh.",
+                "$ sudo WAZUH_MANAGER='<IP-wazuh>' WAZUH_REGISTRATION_PASSWORD='<mdp>' apt install -y wazuh-agent",
+                "$ sudo systemctl enable --now wazuh-agent",
+                "Inscription par mot de passe (1515/tcp), événements 1514/tcp : vérifier que le routeur laisse passer Paris/Lyon → siège.",
+                "Les clients ont systemd : l'agent lit journald ; sinon installer rsyslog pour /var/log/auth.log."
+            ]
+        },
+        {
+            "id": "W3",
+            "phase": "8. Wazuh (SIEM)",
+            "title": "Vérifier la remontée des logs SSH",
+            "detail": "Un échec SSH volontaire doit apparaître dans le dashboard",
+            "deps": [
+                "W2"
+            ],
+            "done": false,
+            "desc": [
+                "Provoquer un échec SSH volontaire :",
+                "$ ssh fauxcompte@10.20.0.11   # mauvais mot de passe 3-4 fois",
+                "Vérifier dans le dashboard Wazuh : règle sshd « authentication failed », agent client-paris, IP source.",
+                "Sinon : vérifier l'agent (`/var/ossec/bin/agent_control -l` sur le manager) et les logs lus."
+            ]
+        },
+        {
+            "id": "W4",
+            "phase": "8. Wazuh (SIEM)",
+            "title": "Comptes dashboard Wazuh : admin + lecture seule",
+            "detail": "Gestion des droits côté SOC",
+            "deps": [
+                "W1"
+            ],
+            "done": false,
+            "desc": [
+                "Dashboard Wazuh → Security → Internal users : créer un compte lecture seule (rôle readall) et des comptes admin nominatifs.",
+                "Changer le mot de passe par défaut de `admin`. Capture pour la partie « gestion des droits »."
+            ]
+        },
+        {
+            "id": "W5",
+            "phase": "8. Wazuh (SIEM)",
+            "title": "Bonus : réponse active (bloquer l'IP attaquante)",
+            "detail": "À tester sur le Kali",
+            "deps": [
+                "W3",
+                "K1"
+            ],
+            "done": false,
+            "desc": [
+                "Bonus : réponse active Wazuh (firewall-drop) qui bloque l'IP de l'attaquant après un brute force SSH.",
+                "Configuration dans /var/ossec/etc/ossec.conf du manager (<active-response>, règle 5763 par ex.).",
+                "Attention : en conteneur non privilégié, iptables/nftables dans le client doit être autorisé ; tester avant la démo."
+            ]
+        },
+        {
+            "id": "F1",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Tester l'API du LLM du labo",
+            "detail": "curl http://10.10.0.20/api/chat, model gemma3:4b",
+            "deps": [
+                "A1"
+            ],
+            "done": false,
+            "desc": [
+                "LLM du labo : http://10.10.0.20 (Ollama, seules la discussion et la liste des modèles sont ouvertes). Modèle retenu : **gemma3:4b**.",
+                "$ curl http://10.10.0.20/api/tags",
+                "$ curl http://10.10.0.20/api/chat -d '{\"model\":\"gemma3:4b\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"Voici 24 h de CPU de client-paris : ... Qu est-ce qui est anormal ?\"}]}'",
+                "Python : `OpenAI(base_url=\"http://10.10.0.20/v1\", api_key=\"labo\")` puis `client.chat.completions.create(model=\"gemma3:4b\", messages=[...])`."
+            ]
+        },
+        {
+            "id": "F2",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Page « Demander à l'IA »",
+            "detail": "Hébergée sur le central (pas de compte sur ia) : lit l'alerte via l'API Centreon, prompt → gemma3:4b",
+            "deps": [
+                "F1",
+                "E1"
+            ],
+            "done": false,
+            "desc": [
+                "Petite page web sur le central (10.10.0.10, Apache déjà présent ; le groupe n'a pas de compte sur `ia`).",
+                "1. Reçoit hôte + service en paramètres. 2. Lit l'état, la sortie et l'historique via l'API Centreon (E1). 3. Construit le prompt (modèle du Guide-projet §6). 4. Envoie à gemma3:4b sur 10.10.0.20 et affiche la réponse + export alerte.md.",
+                "Pas d'anonymisation nécessaire (rien ne sort du labo). Page derrière authentification.",
+                "Jeton API et mot de passe en variables d'environnement, pas dans le code."
+            ]
+        },
+        {
+            "id": "F3",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Bouton Action URL dans les modèles de service",
+            "detail": "Macros $HOSTNAME$, $SERVICEDESC$… → icône dans Resource Status",
+            "deps": [
+                "F2",
+                "B1"
+            ],
+            "done": false,
+            "desc": [
+                "Configuration → Services → Templates → modèle de service → onglet Informations étendues → champ **Action URL** :",
+                "$ http://10.10.0.10/ia/?hote=$HOSTNAME$&service=$SERVICEDESC$",
+                "Faire pareil sur les modèles des sondes maison. Exporter : une icône cliquable apparaît dans Resources Status."
+            ]
+        },
+        {
+            "id": "F4",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Rapport quotidien + corrélation sécurité par le LLM",
+            "detail": "Résumé 24 h, corréler échecs SSH + pics réseau + alertes Wazuh",
+            "deps": [
+                "F1",
+                "D3",
+                "W3"
+            ],
+            "done": false,
+            "desc": [
+                "Script quotidien (cron sur le central) : état + métriques des dernières 24 h via l'API → gemma3:4b → résumé en français (incidents, tendances, recommandations).",
+                "Corrélation sécurité : regrouper échecs SSH (D3), alertes Wazuh (W3) et pics réseau sur une même fenêtre de temps, demander au LLM « même source, même moment ? ».",
+                "Aussi : donner au LLM les seuils actuels + les stats ML (E2) et comparer ses suggestions au modèle."
+            ]
+        },
+        {
+            "id": "F5",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Extension Wazuh de la page IA",
+            "detail": "Alerte Wazuh (règle, niveau, log brut) via l'API Wazuh",
+            "deps": [
+                "F2",
+                "W3"
+            ],
+            "done": false,
+            "desc": [
+                "Ajouter à la page IA l'alerte Wazuh (règle, niveau, log brut) lue via l'API Wazuh (55000/tcp sur le conteneur wazuh).",
+                "$ curl -k -u <user>:<mdp> -X POST https://<IP-wazuh>:55000/security/user/authenticate"
+            ]
+        },
+        {
+            "id": "F6",
+            "phase": "9. IA (gemma3:4b local)",
+            "title": "Esprit critique : exemple où le LLM se trompe",
+            "detail": "Montrer comment on vérifie (données brutes, seuils ML)",
+            "deps": [
+                "F2"
+            ],
+            "done": false,
+            "desc": [
+                "Garder un exemple réel où gemma3:4b se trompe ou invente (mauvaise commande, cause fantaisiste).",
+                "Montrer à l'oral comment on vérifie : données brutes Centreon, seuils ML, logs Wazuh. Le LLM n'exécute rien, le technicien valide."
+            ]
+        },
+        {
+            "id": "N1",
+            "phase": "10. Notifications & dashboards",
+            "title": "Choisir et brancher l'interface de notification",
+            "detail": "Candidat : dashboard Wazuh ; lien « Demander à l'IA » dans chaque alerte",
+            "deps": [
+                "W1",
+                "F3"
+            ],
+            "done": false,
+            "desc": [
+                "Pas de mail : toutes les alertes arrivent dans une interface de gestion. Candidat naturel : dashboard Wazuh (sécurité) ; Centreon Resources Status pour la supervision.",
+                "Décider, justifier, et faire apparaître le lien « Demander à l'IA » (F3) dans chaque alerte."
+            ]
+        },
+        {
+            "id": "N2",
+            "phase": "10. Notifications & dashboards",
+            "title": "Dashboards Centreon : multi-sites, ML, capacité, opérateur",
+            "detail": "Illustrent les ACL et les seuils dynamiques",
+            "deps": [
+                "B4",
+                "C2",
+                "D2",
+                "E3",
+                "F3"
+            ],
+            "done": false,
+            "desc": [
+                "Home → Dashboards dans Centreon : Multi-sites (B4), ML (graphes + seuils dynamiques), Capacité (cgroup D2 vs limite), Opérateur (alertes non acquittées + bouton IA, vu avec un compte ACL limité)."
+            ]
+        },
+        {
+            "id": "N3",
+            "phase": "10. Notifications & dashboards",
+            "title": "Dashboard SOC Wazuh",
+            "detail": "Alertes par niveau, top règles, MITRE ATT&CK, FIM",
+            "deps": [
+                "W3"
+            ],
+            "done": false,
+            "desc": [
+                "Dashboard Wazuh : alertes par niveau, top des règles, MITRE ATT&CK, FIM. C'est l'écran affiché pendant les attaques."
+            ]
+        },
+        {
+            "id": "K1",
+            "phase": "11. Attaques simulées",
+            "title": "Préparer le Kali",
+            "detail": "nmap, hydra, hping3 (NET_RAW), cibles = machines du labo seulement",
+            "deps": [
+                "R2",
+                "A1"
+            ],
+            "done": false,
+            "desc": [
+                "Sur le conteneur attaquant (R2) :",
+                "$ sudo apt install -y nmap hydra hping3",
+                "Cibles = machines du labo uniquement (10.10.0.0/24, 10.20.0.0/24, 10.30.0.0/24). Aucun scan vers Internet (règle du labo).",
+                "$ ping 10.20.0.11 && ping 10.30.0.11   # vérifier la joignabilité via le routeur"
+            ]
+        },
+        {
+            "id": "K2",
+            "phase": "11. Attaques simulées",
+            "title": "Scénarios : scan, brute force SSH, surcharge",
+            "detail": "Chaque attaque → effet dans Centreon + cause dans Wazuh + bouton IA",
+            "deps": [
+                "K1",
+                "D2",
+                "D3",
+                "W3",
+                "F3",
+                "N1"
+            ],
+            "done": false,
+            "desc": [
+                "Chaque attaque doit déclencher une alerte visible dans Centreon et/ou Wazuh + montrer le bouton IA :",
+                "$ nmap -sS -p- 10.20.0.11                                # scan → sonde ports (D3) + Wazuh",
+                "$ hydra -l etudiant -P petite_liste.txt ssh://10.30.0.11  # brute force → D3 + Wazuh",
+                "$ sudo hping3 -S --flood -p 22 10.20.0.11                 # surcharge → CPU cgroup (D2), à garder court",
+                "Noter pour chaque scénario : l'effet (Centreon), la cause (Wazuh), la réponse de l'IA."
+            ]
+        },
+        {
+            "id": "K3",
+            "phase": "11. Attaques simulées",
+            "title": "Répétition de la démo + vidéo de secours",
+            "detail": "Vérifier la veille que tout redémarre proprement",
+            "deps": [
+                "K2",
+                "N2",
+                "N3"
+            ],
+            "done": false,
+            "desc": [
+                "Répéter la démo complète de bout en bout, chronométrée.",
+                "Enregistrer une vidéo de secours (OBS) au cas où le labo ou Tailscale tombe le jour J.",
+                "La veille : vérifier que toutes les machines et services redémarrent proprement."
+            ]
+        },
+        {
+            "id": "L1",
+            "phase": "12. Livrables & oral",
+            "title": "Captures d'écran au fil de l'eau",
+            "detail": "Pour le rapport et le PowerPoint",
+            "deps": [],
+            "done": false,
+            "desc": [
+                "Faire des captures au fil de l'eau : Resources Status par site, graphes, ACL, sonde, ML, réponses IA, dashboard Wazuh.",
+                "Les ranger dans docs/captures/ du dépôt, avec un nom explicite."
+            ]
+        },
+        {
+            "id": "L2",
+            "phase": "12. Livrables & oral",
+            "title": "Rapport",
+            "detail": "Architecture, choix + adaptations, sondes, ML chiffré, LLM + limites, limites conteneurs",
+            "deps": [
+                "B2",
+                "D2",
+                "D3",
+                "E4",
+                "F6",
+                "K2",
+                "L1"
+            ],
+            "done": false,
+            "desc": [
+                "Contenu : architecture (schéma des 3 sites), choix + adaptations (Incus au lieu de Docker, LLM local), sondes (code + captures), ML (méthode + chiffres E4), LLM (prompts, exemples, limites F6), limites conteneurs (Load, Cpu, B2)."
+            ]
+        },
+        {
+            "id": "L3",
+            "phase": "12. Livrables & oral",
+            "title": "PowerPoint (10-15 min)",
+            "detail": "Plan de l'oral du Guide-projet §10",
+            "deps": [
+                "L2",
+                "K3"
+            ],
+            "done": false,
+            "desc": [
+                "10-15 min, plan du Guide-projet §10 : contexte · architecture + Centreon (NOC) / Wazuh (SOC) · sécurité · sondes + ML · démo · apport et limites de l'IA · esprit critique."
+            ]
+        },
+        {
+            "id": "L4",
+            "phase": "12. Livrables & oral",
+            "title": "Répétition chronométrée",
+            "detail": "",
+            "deps": [
+                "L3"
+            ],
+            "done": false,
+            "desc": [
+                "Répétition chronométrée avec répartition de la parole ; préparer les réponses aux questions (vocabulaire : SLA, MTTD/MTTR, OID, perfdata, cgroup, SIEM, MITRE ATT&CK…)."
+            ]
+        }
+    ]
+}

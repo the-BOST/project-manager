@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gestion-projet/template.schema.json",
+  "title": "Template de projet (graphe de tâches avec prérequis)",
+  "description": "Règles vérifiées en plus par le serveur : ID uniques (insensible à la casse), chaque prérequis existe, pas d'auto-dépendance, aucun cycle, phase présente dans « phases ». Le niveau (lvl) est calculé par le serveur et ne doit pas figurer ici. Taille max 2 Mo. Le serveur ignore les champs inconnus (ex. lvl).",
+  "type": "object",
+  "required": ["schema_version", "tasks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 5000 }
+      }
+    },
+    "phases": {
+      "description": "Noms des phases, dans l'ordre. Si absent, déduit de l'ordre d'apparition dans les tâches.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "required": ["id", "phase", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,12}$" },
+          "phase": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "detail": { "type": "string", "maxLength": 1000, "description": "Résumé d'une ligne (survol, tableau)." },
+          "deps": {
+            "type": "array",
+            "description": "ID des prérequis directs et réels.",
+            "items": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,12}$" }
+          },
+          "done": { "type": "boolean", "default": false },
+          "desc": {
+            "type": "array",
+            "maxItems": 300,
+            "description": "Fiche pratique : une ligne par élément. Une ligne commençant par « $ » est une commande (les lignes « $ » consécutives forment un bloc copiable). `code` et **gras** sont autorisés.",
+            "items": { "type": "string", "maxLength": 5000 }
+          }
+        }
+      }
+    }
+  }
+}
